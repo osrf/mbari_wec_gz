@@ -9,4 +9,5 @@ gz_add_plugin(PowerController
     simulation_interfaces
     ros_gz_sim
     ros_gz_interfaces
+    ros_gz_bridge
 )

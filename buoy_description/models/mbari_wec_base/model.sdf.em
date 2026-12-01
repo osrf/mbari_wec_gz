@@ -264,6 +264,17 @@ buoyancy_radius = ((3*buoyancy_disp)/(4*math.pi))**(1/3)
           </contact>
         </surface>
       </collision>
+      <sensor name='pto_imu' type='imu'>
+        <topic>PTO_link/pto_imu</topic>
+        <update_rate>50</update_rate>
+        <imu>
+          <orientation_reference_frame>
+            <localization>ENU</localization>
+          </orientation_reference_frame>
+        </imu>
+        <always_on>1</always_on>
+        <visualize>true</visualize>
+      </sensor>
     </link>
 
     <link name="Piston">
