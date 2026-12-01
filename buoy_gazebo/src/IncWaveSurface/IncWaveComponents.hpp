@@ -59,16 +59,14 @@ inline std::string IncWaveComponentsService(const std::string & _worldName)
 }
 
 // Packed layout:
-//   [version, maxFreqHz, number of entries,
+//   [maxFreqHz, number of entries,
 //    then for each entry: beta, n, A[n], omega[n], k[n], phase[n]]
-static constexpr double kIncWaveComponentsVersion = 1.0;
 
 /// \brief Pack the components into a message
 inline void PackIncWaveComponents(
   const IncWaveComponents & _in, gz::msgs::Double_V & _out)
 {
   _out.clear_data();
-  _out.add_data(kIncWaveComponentsVersion);
   _out.add_data(_in.maxFreqHz);
   _out.add_data(static_cast<double>(_in.entries.size()));
   for (const auto & entry : _in.entries) {
@@ -84,18 +82,18 @@ inline void PackIncWaveComponents(
 }
 
 /// \brief Unpack components packed by PackIncWaveComponents
-/// \return False if the message is malformed or of another version
+/// \return False if the message is malformed
 inline bool UnpackIncWaveComponents(
   const gz::msgs::Double_V & _in, IncWaveComponents & _out)
 {
   const int size = _in.data_size();
   int p = 0;
-  if (size < 3 || _in.data(0) != kIncWaveComponentsVersion) {
+  if (size < 2) {
     return false;
   }
-  _out.maxFreqHz = _in.data(1);
-  const double numEntries = _in.data(2);
-  p = 3;
+  _out.maxFreqHz = _in.data(0);
+  const double numEntries = _in.data(1);
+  p = 2;
   if (numEntries < 0.0 || numEntries > size) {
     return false;
   }

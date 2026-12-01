@@ -663,7 +663,15 @@ void WaveSurfaceField::Follow(double _x, double _y)
 void WaveSurfaceField::ComputeLines(double _t)
 {
   // Step 1 of the class description: each direction's height and slope at
-  // time _t, at every sample of its line, placed around the current center
+  // time _t, at every sample of its line, placed around the current center.
+  //
+  // This is the inner loop of LinearIncidentWave::eta, the sum over one
+  // direction's components of A cos(k xi - omega t + phase), done at every
+  // sample of xi instead of at one point. eta takes a cosine per component
+  // per point, and a sine too for the slope. Here the samples are dxi apart,
+  // so each component's value at the next sample is its value here turned by
+  // k dxi: one complex multiply instead of a cosine and a sine. A line costs
+  // components x samples multiply-adds per update, and every vertex shares it.
   if (this->lines.empty()) {
     return;
   }
@@ -697,7 +705,10 @@ void WaveSurfaceField::ComputeLines(double _t)
       const std::size_t n = line.A.size();
 
       // Each component as a phasor A exp(i (k xi - omega t + phase)),
-      // stepped along the line by exp(i k dxi)
+      // stepped along the line by exp(i k dxi). Its real part is eta's
+      // a cos(arg), and k times its imaginary part is eta's k a sin(arg), the
+      // slope term it subtracts into deta_dxx. Only the first sample of the
+      // chunk takes a cosine and a sine.
       std::vector<double> re(n);
       std::vector<double> im(n);
       const double xi = line.xi0 + static_cast<double>(task.begin) * line.dxi;
@@ -771,7 +782,8 @@ double WaveSurfaceField::FilteredWavesAt(
   for (const Line & line : this->lines) {
     // The vertices sample a wave along this direction at this spacing, so
     // the cutoff is sqrt(2) pi / (kMinSpacingsPerWave times it). It reaches
-    // band u, a part of the way into band floor(u) + 1.
+    // band u, a part of the way into band floor(u) + 1. eta has nothing like
+    // this: it always sums every component.
     const double logSpacing = std::max(
       line.logAbsCos + _logSpacingX, line.logAbsSin + _logSpacingY);
     const double u = (this->logMaxSpacing - logSpacing) * kInvLogBandRatio;
@@ -784,7 +796,10 @@ double WaveSurfaceField::FilteredWavesAt(
     }
 
     // Step 2 of the class description: the point's distance along this
-    // direction, as sample j of the line plus a fraction f of the way to j + 1
+    // direction, as sample j of the line plus a fraction f of the way to j + 1.
+    // xi is the same projection eta makes (its xx). Where eta would now sum
+    // this direction's components at xi, this reads the sum from the line:
+    // a few multiply-adds, however many components the direction has.
     const double xi = _x * line.cosBeta + _y * line.sinBeta;
     const double s = Clamp(
       (xi - line.xi0) / line.dxi, 0.0, static_cast<double>(line.numSamples - 1));
@@ -814,6 +829,8 @@ double WaveSurfaceField::FilteredWavesAt(
       value += partial * (next - value);
       slope += partial * (nextSlope - slope);
     }
+    // Sum the directions, as eta does. The slope is along beta, so it goes to
+    // x and y by cos(beta) and sin(beta), as eta does with deta_dxx.
     eta += value;
     _slopeX += line.cosBeta * slope;
     _slopeY += line.sinBeta * slope;

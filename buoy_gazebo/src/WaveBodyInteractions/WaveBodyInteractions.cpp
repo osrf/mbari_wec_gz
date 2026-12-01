@@ -82,6 +82,10 @@ public:
   gz::math::Pose3<double> b_Pose_p;
 
   gz::sim::Entity IncWaveEntity{gz::sim::kNullEntity};
+
+  /// \brief Whether FloatingBody has the incident wave. The wave doesn't
+  /// change after IncidentWaves configures it, so it's assigned once.
+  bool incWaveAssigned{false};
 };
 
 //////////////////////////////////////////////////
@@ -213,9 +217,14 @@ void WaveBodyInteractions::PreUpdate(
       _ecm.Component<buoy_gazebo::components::IncWaveState>(
       this->dataPtr->IncWaveEntity);
     inc_wave_state = buoy_gazebo::IncWaveState(inc_wave_state_comp->Data());
-    const std::shared_ptr<IncidentWave> Inc(dynamic_cast<IncidentWave *>(new LinearIncidentWave(
-        inc_wave_state.Inc)));
-    this->dataPtr->FloatingBody.AssignIncidentWave(Inc);
+    // Made with make_shared so it's destroyed as a LinearIncidentWave.
+    // IncidentWave has no virtual destructor, so deleting one through an
+    // IncidentWave pointer leaks its wave components, hundreds of KB a time.
+    if (!this->dataPtr->incWaveAssigned) {
+      this->dataPtr->FloatingBody.AssignIncidentWave(
+        std::make_shared<LinearIncidentWave>(inc_wave_state.Inc));
+      this->dataPtr->incWaveAssigned = true;
+    }
   }
 
   // Must set timestep size for FloatingBody AFTER assigning incident wave pointer
