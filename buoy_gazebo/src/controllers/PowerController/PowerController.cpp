@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <gz/msgs/wrench.pb.h>
+#include <gz/msgs/imu.pb.h>
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +30,9 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
+
+#include <ros_gz_bridge/convert/sensor_msgs.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 
 #include <ros_gz_sim/Stopwatch.hpp>
 
@@ -58,9 +61,11 @@ struct PowerControllerROS2
   bool use_sim_time_{true};
 
   rclcpp::Publisher<buoy_interfaces::msg::PCRecord>::SharedPtr pc_pub_{nullptr};
+  rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_{nullptr};
   std::unique_ptr<buoy_utils::SimRate> pub_rate_{nullptr};
   static const rcl_interfaces::msg::FloatingPointRange valid_pub_rate_range_;
   buoy_interfaces::msg::PCRecord pc_record_;
+  sensor_msgs::msg::Imu imu_;
   double pub_rate_hz_{10.0};
 };
 const rcl_interfaces::msg::FloatingPointRange PowerControllerROS2::valid_pub_rate_range_ =
@@ -168,10 +173,11 @@ struct PowerControllerPrivate
   gz::sim::Entity entity_{gz::sim::kNullEntity};
   gz::sim::Entity jointEntity_{gz::sim::kNullEntity};
   gz::transport::Node node_;
+  std::function<void(const gz::msgs::IMU &)> imu_cb_;
   std::chrono::steady_clock::duration current_time_;
 
   std::mutex data_mutex_, next_access_mutex_, low_prio_mutex_;
-  std::atomic<bool> pto_data_valid_{false};
+  std::atomic<bool> pto_data_valid_{false}, imu_data_valid_{false};
 
   std::thread thread_executor_spin_, thread_publish_;
   std::atomic<bool> stop_{false}, paused_{true};
@@ -183,7 +189,7 @@ struct PowerControllerPrivate
 
   bool data_valid() const
   {
-    return pto_data_valid_;
+    return pto_data_valid_ && imu_data_valid_;
   }
 
   void handle_publish_rate(const rclcpp::Parameter & parameter)
@@ -672,10 +678,31 @@ void PowerController::Configure(
     this->dataPtr->ros_->node_->get_logger(),
     "[ROS 2 Power Control] Setting up controller for [" << model.Name(_ecm) << "]");
 
+  // IMU Sensor
+  this->dataPtr->imu_cb_ = [this](const gz::msgs::IMU & _imu)
+    {
+      // low prio data access
+      std::unique_lock low(this->dataPtr->low_prio_mutex_);
+      std::unique_lock next(this->dataPtr->next_access_mutex_);
+      std::unique_lock data(this->dataPtr->data_mutex_);
+      next.unlock();
+      ros_gz_bridge::convert_gz_to_ros(_imu, this->dataPtr->ros_->imu_);
+      this->dataPtr->imu_data_valid_ = true;
+      data.unlock();
+    };
+  if (!this->dataPtr->node_.Subscribe("/PTO_link/pto_imu", this->dataPtr->imu_cb_)) {
+    gzerr << "Error subscribing to topic [" << "/PTO_link/pto_imu" << "]" << std::endl;
+    return;
+  }
+
   // Publisher
   std::string topic = _sdf->Get<std::string>("topic", "power_data").first;
   this->dataPtr->ros_->pc_pub_ =
     this->dataPtr->ros_->node_->create_publisher<buoy_interfaces::msg::PCRecord>(topic, 10);
+
+  std::string imu_topic = _sdf->Get<std::string>("imu_topic", "pto_imu").first;
+  this->dataPtr->ros_->imu_pub_ = \
+    this->dataPtr->ros_->node_->create_publisher<sensor_msgs::msg::Imu>(imu_topic, 10);
 
   this->dataPtr->ros_->pub_rate_hz_ =
     _sdf->Get<double>("publish_rate", this->dataPtr->ros_->pub_rate_hz_).first;
@@ -693,12 +720,14 @@ void PowerController::Configure(
   auto publish = [this]()
     {
       while (rclcpp::ok() && !this->dataPtr->stop_) {
-        if (this->dataPtr->ros_->pc_pub_->get_subscription_count() <= 0) {continue;}
+        if (this->dataPtr->ros_->pc_pub_->get_subscription_count() <= 0 && \
+          this->dataPtr->ros_->imu_pub_->get_subscription_count() <= 0) {continue;}
 
         // Only update and publish if not paused.
         if (this->dataPtr->paused_) {continue;}
 
         buoy_interfaces::msg::PCRecord pc_record;
+        sensor_msgs::msg::Imu imu_msg;
         // high prio data access
         std::unique_lock next(this->dataPtr->next_access_mutex_);
         std::unique_lock data(this->dataPtr->data_mutex_);
@@ -708,9 +737,15 @@ void PowerController::Configure(
           this->dataPtr->ros_->pc_record_.seq_num =
             this->dataPtr->seq_num++ % std::numeric_limits<int16_t>::max();
           pc_record = this->dataPtr->ros_->pc_record_;
+          imu_msg = this->dataPtr->ros_->imu_;
           data.unlock();
 
-          this->dataPtr->ros_->pc_pub_->publish(pc_record);
+          if (this->dataPtr->ros_->pc_pub_->get_subscription_count() > 0) {
+            this->dataPtr->ros_->pc_pub_->publish(pc_record);
+          }
+          if (this->dataPtr->ros_->imu_pub_->get_subscription_count() > 0) {
+            this->dataPtr->ros_->imu_pub_->publish(imu_msg);
+          }
         } else {
           data.unlock();
         }
