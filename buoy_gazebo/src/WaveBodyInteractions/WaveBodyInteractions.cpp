@@ -121,7 +121,7 @@ void WaveBodyInteractions::Configure(
   }
   auto linkName = _sdf->Get<std::string>("LinkName");
 
-  //WBI_DBG_FLAG = _sdf->Get<bool>("debug", false).first;
+  WBI_DBG_FLAG = _sdf->Get<bool>("debug", false).first;
 
   this->dataPtr->linkEntity = this->dataPtr->model.LinkByName(_ecm, linkName);
   if (!_ecm.HasEntity(this->dataPtr->linkEntity)) {
@@ -446,27 +446,29 @@ void WaveBodyInteractions::PreUpdate(
   wbidbg << "Exciting Forces" << std::endl;
   // Compute Wave Exciting Force
   Eigen::VectorXd ExtForce2(6);
-  ExtForce2 = this->dataPtr->FloatingBody.ExcitingForce();
+  ExtForce2 = this->dataPtr->FloatingBody.ExcitingForce(0.0,0.0,x(5));
   wbidbg << "Exciting Force 2= " << ExtForce2.transpose() << std::endl;
-  gz::math::Vector3d w_FEp2(ExtForce2(0), ExtForce2(1), ExtForce2(2));
-  // Needs to be adjusted for yaw only
-  gz::math::Vector3d w_MEp2(
-    1 * (cos(x(5)) * ExtForce2(3) - sin(x(5)) * ExtForce2(4)),
-    1 * (sin(x(5)) * ExtForce2(3) + cos(x(5)) * ExtForce2(4)),
-    ExtForce2(5));    // Needs to be adjusted for yaw only
+  gz::math::Vector3d u_FEp2(ExtForce2(0), ExtForce2(1), ExtForce2(2));
+  gz::math::Vector3d u_MEp2(ExtForce2(3), ExtForce2(4), ExtForce2(5));
+  auto w_FEp2 = w_Pose_u.Rot().RotateVector(u_FEp2); 
+  auto w_MEp2 = w_Pose_u.Rot().RotateVector(u_MEp2); 
+   wbidbg << "w_FEp2 = " << w_FEp2 << std::endl;
+   wbidbg << "w_MEp2 = " << w_MEp2 << std::endl;
+  // Move force and moment to origin of floating body.
+  auto w_FEb2 = this->dataPtr->b_Pose_p.Rot().RotateVector(w_FEp2);
+  auto w_MEb2 = w_MEp2 +  (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FEp2);
+   wbidbg << "w_FEb2 = " << w_FEb2 << std::endl;
+   wbidbg << "w_MEb2 = " << w_MEb2 << std::endl;
+
 
   wbidbg << "Exciting: applied force 2 = " << w_FEp2 << std::endl;
   wbidbg << "Exciting: applied moment 2 = " << w_MEp2 << std::endl;
 
-  // Add contribution due to force offset from origin
-  w_MEp2 +=
-    (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FEp2);
-
-
+/*
   wbidbg << std::endl;
   // Compute Wave Exciting Force
   Eigen::VectorXd ExtForce(6);
-  ExtForce = ExtForce2; //this->dataPtr->FloatingBody.ExcitingForce();
+  ExtForce = this->dataPtr->FloatingBody.ExcitingForce();
   wbidbg << "Exciting Force = " << ExtForce.transpose() << std::endl;
   gz::math::Vector3d w_FEp(ExtForce(0), ExtForce(1), ExtForce(2));
   // Needs to be adjusted for yaw only
@@ -481,14 +483,12 @@ void WaveBodyInteractions::PreUpdate(
   // Add contribution due to force offset from origin
   w_MEp +=
     (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FEp);
-
-
-
+*/
 
 
 //  baseLink.AddWorldWrench(_ecm, w_FBp + w_FRp + w_FEp, w_MBp + w_MRp + w_MEp);
 //  baseLink.AddWorldWrench(_ecm, w_FBb2 + w_FRp + w_FEp, w_MBb2 + w_MRp + w_MEp);
-  baseLink.AddWorldWrench(_ecm, w_FBp2 + w_FRp3 + w_FEp, w_MBp2 + w_MRp3 + w_MEp,this->dataPtr->b_Pose_p.Pos());
+  baseLink.AddWorldWrench(_ecm, w_FBp2 + w_FRp3 + w_FEp2, w_MBp2 + w_MRp3 + w_MEp2,this->dataPtr->b_Pose_p.Pos());
 
   // push buoy x-y location back to incident wave plugin, temporary.
   if (this->dataPtr->IncWaveEntity != gz::sim::kNullEntity) {
@@ -519,9 +519,9 @@ void WaveBodyInteractions::PreUpdate(
   latent_data.wave_body.radiation_force = w_FRp3;
   latent_data.wave_body.radiation_moment = w_MRp3;
   latent_data.wave_body.radiation_total_power = w_FRp3.Dot(w_xdot_p) + w_MRp3.Dot(w_omega_p);
-  latent_data.wave_body.exciting_force = w_FEp;
-  latent_data.wave_body.exciting_moment = w_MEp;
-  latent_data.wave_body.excitation_total_power = w_FEp.Dot(w_xdot_p) + w_MEp.Dot(w_omega_p);
+  latent_data.wave_body.exciting_force = w_FEp2;
+  latent_data.wave_body.exciting_moment = w_MEp2;
+  latent_data.wave_body.excitation_total_power = w_FEp2.Dot(w_xdot_p) + w_MEp2.Dot(w_omega_p);
 
   _ecm.SetComponentData<buoy_gazebo::components::LatentData>(
     this->dataPtr->model.Entity(),

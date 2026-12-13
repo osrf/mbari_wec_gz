@@ -101,7 +101,6 @@ void IncidentWaves::Configure(
   auto linkName = _sdf->Get<std::string>("LinkName");
 
   auto SpectrumType = _sdf->Get<std::string>("IncWaveSpectrumType");
-
   // WaveDir is compass degrees True and indicates where waves come FROM.
   // LinearIncidentWave expects beta as a math angle (radians, CCW from +x/East)
   // for the propagation direction (where waves travel TO).
@@ -120,7 +119,9 @@ void IncidentWaves::Configure(
   if (beta_math_deg < 0.0) {
     beta_math_deg += 360.0;
   }
+ 
   const double beta = GZ_DTOR(beta_math_deg);
+
 
   gzdbg << "IncidentWaves WaveDir(from, degT)=" << dir_from_compass_deg
         << " -> towards=" << dir_towards_compass_deg
@@ -146,10 +147,10 @@ void IncidentWaves::Configure(
       nPhases = 500;
     }
 
-    //constexpr int kDefaultNSectors = 20;
-    constexpr int kDefaultNSectors = 4;
-    //const bool hasSpreadingFactor = _sdf->HasElement("SpreadingFactor");
-    const bool hasSpreadingFactor = false;
+    constexpr int kDefaultNSectors = 20;
+    //constexpr int kDefaultNSectors = 4;
+    const bool hasSpreadingFactor = _sdf->HasElement("SpreadingFactor");
+    //const bool hasSpreadingFactor = false;
     if (hasSpreadingFactor) {
       double spreadingFactor = SdfParamDouble(_sdf, "SpreadingFactor", 10.0);
       if (spreadingFactor < 0.0) {
