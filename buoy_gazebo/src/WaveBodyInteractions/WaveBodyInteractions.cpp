@@ -55,7 +55,8 @@
 namespace buoy_gazebo
 {
 
-static bool WBI_DBG_FLAG{false};
+//static bool WBI_DBG_FLAG{false};
+static bool WBI_DBG_FLAG{true};
 #define wbidbg  if (WBI_DBG_FLAG) gzdbg
 
 
@@ -120,7 +121,7 @@ void WaveBodyInteractions::Configure(
   }
   auto linkName = _sdf->Get<std::string>("LinkName");
 
-  WBI_DBG_FLAG = _sdf->Get<bool>("debug", false).first;
+  //WBI_DBG_FLAG = _sdf->Get<bool>("debug", false).first;
 
   this->dataPtr->linkEntity = this->dataPtr->model.LinkByName(_ecm, linkName);
   if (!_ecm.HasEntity(this->dataPtr->linkEntity)) {
@@ -227,50 +228,93 @@ void WaveBodyInteractions::PreUpdate(
 
   gz::sim::Link baseLink(this->dataPtr->linkEntity);
 
+  wbidbg << std::endl << std::endl << std::endl;
   wbidbg << "baseLink.Name = " << baseLink.Name(_ecm).value() << std::endl;
 
-  auto w_xddot_b = baseLink.WorldLinearAcceleration(_ecm).value();
-  auto w_omegadot_b = baseLink.WorldAngularAcceleration(_ecm).value();
   auto w_xdot_b = baseLink.WorldLinearVelocity(_ecm).value();
   auto w_omega_b = baseLink.WorldAngularVelocity(_ecm).value();
+  auto w_xddot_b = baseLink.WorldLinearAcceleration(_ecm).value();
+  auto w_omegadot_b = baseLink.WorldAngularAcceleration(_ecm).value();
+  wbidbg << "w_xdot_b = " << w_xdot_b << std::endl;
+  wbidbg << "w_omega_b = " << w_omega_b << std::endl;
+  wbidbg << "w_xddot_b = " << w_xddot_b << std::endl;
+  wbidbg << "w_omegadot_b = " << w_omegadot_b << std::endl;
+  wbidbg << std::endl;
 
   auto w_Pose_b = gz::sim::worldPose(this->dataPtr->linkEntity, _ecm);
   auto w_Pose_p = w_Pose_b * this->dataPtr->b_Pose_p;
   wbidbg << "w_Pose_b = " << w_Pose_b << std::endl;
   wbidbg << "w_Pose_p = " << w_Pose_p << std::endl;
+  wbidbg << "b_Pose_p = " << this->dataPtr->b_Pose_p << std::endl;
+  wbidbg << std::endl;
 
-  // gz::math::Vector3<double> p_xdot = w_Pose_p.Rot().Inverse() * *w_xdot;
-  gz::math::Vector3<double> w_xdot_p =
-    w_xdot_b +
-    w_omega_b.Cross(w_Pose_b.Rot() * this->dataPtr->b_Pose_p.Pos());
-  gz::math::Vector3<double> w_omega_p =
-    w_omega_b;    // Waterplane Coord sys is parallel to body C.S.
-  wbidbg << "w_xdot_b = " << w_xdot_b << std::endl;
+  // Compute linear and angular velocities of waterplane coordinate system (rigidly attached the the buoy) in world cooordintes
+  gz::math::Vector3<double> w_xdot_p = baseLink.WorldLinearVelocity(_ecm,this->dataPtr->b_Pose_p.Pos()).value();
   wbidbg << "w_xdot_p = " << w_xdot_p << std::endl;
-  wbidbg << "w_omega_b = " << w_omega_b << std::endl;
+  gz::math::Vector3<double> w_omega_p = this->dataPtr->b_Pose_p.Rot().RotateVector(w_omega_b);    // Waterplane Coord sys is parallel to body C.S.
   wbidbg << "w_omega_p = " << w_omega_p << std::endl;
 
+  // Compute accelerations of waterplace coordinate system (rigidly attached the the buoy) in world cooordintes
   gz::math::Vector3<double> w_xddot_p =
     w_xddot_b +
     w_omegadot_b.Cross(w_Pose_b.Rot() * this->dataPtr->b_Pose_p.Pos()) +
     w_omega_b.Cross(
     w_omega_b.Cross(w_Pose_b.Rot() * this->dataPtr->b_Pose_p.Pos()));
-  gz::math::Vector3<double> w_omegadot_p =
-    w_omegadot_b;        // Waterplane Coord sys is parallel to body C.S.
-  wbidbg << "w_xddot_b = " << w_xddot_b << std::endl;
   wbidbg << "w_xddot_p = " << w_xddot_p << std::endl;
-  wbidbg << "w_omegadot_b = " << w_omegadot_b << std::endl;
-  wbidbg << "w_omegadot_p = " << w_omegadot_p << std::endl;
-  gz::math::Vector3<double> b_xddot_p = w_Pose_p.Rot().Inverse() * w_xddot_p;
-  gz::math::Vector3<double> b_omegadot_p =
-    w_Pose_p.Rot().Inverse() * w_omegadot_p;
 
+  gz::math::Vector3<double> w_omegadot_p = this->dataPtr->b_Pose_p.Rot().RotateVector(w_omegadot_b);    // Waterplane Coord sys is parallel to body C.S.
+  wbidbg << "w_omegadot_p = " << w_omegadot_p << std::endl;
+  wbidbg <<  std::endl;
+  // At this point the position, linear and angular velocities, and the linear and angular acceleratoins of the buoy water-plane coordinate system has been determine in the world frame.
   inc_wave_state.x = w_Pose_p.X();
   inc_wave_state.y = w_Pose_p.Y();
+
+
+  wbidbg << "Buoyancy Forces" << std::endl;
+  // Compute Buoyancy Force
+  // FloatingBody.BuoyancyForce method expects to recieve as an input the position and euler angles of the floating body 
+  //   relative to the undisturbed floating body in a coordinate system located at the waterplane. 
+  //   The surge, sway, and yaw positions are not used in the buoyancy calculation
+
+  // Create a coordinate system located on the undisturbed free surface, at the location of the floating body, with the same yaw angle, but without any roll or pitch.
+
+  gz::math::Pose3<double> w_Pose_u(w_Pose_p.X(),w_Pose_p.Y(),0.0,0.0,0.0,w_Pose_p.Yaw());
+  wbidbg << "w_Pose_u = " << w_Pose_u << std::endl;
+
+  auto u_Pose_p = w_Pose_u.Inverse()*w_Pose_p;
+  wbidbg << "u_Pose_p = " << u_Pose_p << std::endl;
+
+  Eigen::VectorXd x2(6);
+  x2 << u_Pose_p.X(), u_Pose_p.Y(), u_Pose_p.Z(), u_Pose_p.Roll(),
+    u_Pose_p.Pitch(), u_Pose_p.Yaw();
+  wbidbg << "x2(6) = " << x2.transpose() << std::endl;
+  Eigen::VectorXd BuoyancyForce2(6);
+  BuoyancyForce2 = this->dataPtr->FloatingBody.BuoyancyForce(x2);
+  wbidbg << "Buoyancy Force2 at waterplane = " << BuoyancyForce2.transpose()
+         << std::endl;
+
+  // Compute Buoyancy Force
+  gz::math::Vector3d u_FBp(BuoyancyForce2(0), BuoyancyForce2(1), BuoyancyForce2(2));
+  gz::math::Vector3d u_MBp(BuoyancyForce2(3), BuoyancyForce2(4), BuoyancyForce2(5));
+  wbidbg << "u_FBp = " << u_FBp << std::endl;
+  wbidbg << "u_MBp = " << u_MBp << std::endl;
+  auto w_FBp2 = w_Pose_u.Rot().RotateVector(u_FBp); 
+  auto w_MBp2 = w_Pose_u.Rot().RotateVector(u_MBp); 
+   wbidbg << "w_FBp2 = " << w_FBp2 << std::endl;
+   wbidbg << "w_MBp2 = " << w_MBp2 << std::endl;
+  //// Move force and moment to origin of floating body.
+  //auto w_FBb2 = this->dataPtr->b_Pose_p.Rot().RotateVector(w_FBp2);
+  //auto w_MBb2 = w_MBp2 +  (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FBp2);
+  // wbidbg << "w_FBb2 = " << w_FBb2 << std::endl;
+  // wbidbg << "w_MBb2 = " << w_MBb2 << std::endl;
+
+  wbidbg << std::endl;
+
 
   Eigen::VectorXd x(6);
   x << w_Pose_p.X(), w_Pose_p.Y(), w_Pose_p.Z(), w_Pose_p.Roll(),
     w_Pose_p.Pitch(), w_Pose_p.Yaw();
+    /*
   wbidbg << "x(6) = " << x.transpose() << std::endl;
   Eigen::VectorXd BuoyancyForce(6);
   BuoyancyForce = this->dataPtr->FloatingBody.BuoyancyForce(x);
@@ -278,32 +322,103 @@ void WaveBodyInteractions::PreUpdate(
          << std::endl;
 
   // Compute Buoyancy Force
-  gz::math::Vector3d w_FBp(BuoyancyForce(0), BuoyancyForce(1),
-    BuoyancyForce(2));
+  gz::math::Vector3d w_FBp(BuoyancyForce(0), BuoyancyForce(1), BuoyancyForce(2));
   // Needs to be adjusted for yaw only
   gz::math::Vector3d w_MBp(
     cos(x(5)) * BuoyancyForce(3) - sin(x(5)) * BuoyancyForce(4),
     sin(x(5)) * BuoyancyForce(3) + cos(x(5)) * BuoyancyForce(4),
     BuoyancyForce(5));    // Needs to be adjusted for yaw only
+   wbidbg << "w_MBp = " << w_MBp << std::endl;
   // Add contribution due to force offset from origin
   w_MBp +=
     (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FBp);
+  wbidbg << "Buoyancy: applied force = " << w_FBp << std::endl;
   wbidbg << "Buoyancy: applied moment = " << w_MBp << std::endl;
+*/
+  
+  wbidbg << std::endl;
+  wbidbg << std::endl;
+  wbidbg << "Radiation Forces" << std::endl;
+
+  /*
+  gz::math::Vector3<double> p_xddot_p = w_Pose_p.Rot().Inverse() * w_xddot_p;
+  gz::math::Vector3<double> p_omegadot_p = w_Pose_p.Rot().Inverse() * w_omegadot_p;
+  wbidbg << "p_xddot_p = " << p_xddot_p << std::endl;
+  wbidbg << "p_xddot_p = " << p_omegadot_p << std::endl;
 
   // Compute Memory part of Radiation Force based on accelerations in the body
   // frame, result is in body frame
+  Eigen::VectorXd xddot2(6);
+  xddot2 << p_xddot_p.X(), p_xddot_p.Y(), p_xddot_p.Z(), p_omegadot_p.X(),
+    p_omegadot_p.Y(), p_omegadot_p.Z();
+
+  wbidbg << "xddot2 = " << xddot2.transpose() << std::endl;
+  Eigen::VectorXd MemForce2(6);
+  // Note negative sign, FS_Hydrodynamics returns force required to move body in
+  // prescribed way,
+  //  force of water on body is opposite.
+  MemForce2 = -this->dataPtr->FloatingBody.RadiationForce(xddot2);
+  wbidbg << " MemForce at Waterplane 2 = " << MemForce2.transpose() << std::endl;
+  gz::math::Vector3d p_FRp2(MemForce2(0), MemForce2(1), MemForce2(2));
+  gz::math::Vector3d p_MRp2(MemForce2(3), MemForce2(4), MemForce2(5));
+   wbidbg << "p_FRp2 = " << p_FRp2 << std::endl;
+   wbidbg << "p_MRp2 = " << p_MRp2 << std::endl;
+
+
+  auto w_FRp2 = w_Pose_p.Rot().RotateVector(p_FRp2); 
+  auto w_MRp2 = w_Pose_p.Rot().RotateVector(p_MRp2); 
+   wbidbg << "w_FRp2 = " << w_FRp2 << std::endl;
+   wbidbg << "w_MRp2 = " << w_MRp2 << std::endl;
+  // Move force and moment to origin of floating body.
+  auto w_FRb2 = this->dataPtr->b_Pose_p.Rot().RotateVector(w_FRp2);
+  auto w_MRb2 = w_MRp2 +  (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FRp2);
+   wbidbg << "w_FRb2 = " << w_FRb2 << std::endl;
+   wbidbg << "w_MRb2 = " << w_MRb2 << std::endl;
+*/
+
+
+  gz::math::Vector3<double> u_xddot_p = w_Pose_u.Rot().Inverse() * w_xddot_p;
+  gz::math::Vector3<double> u_omegadot_p = w_Pose_u.Rot().Inverse() * w_omegadot_p;
+  wbidbg << "u_xddot_p = " << u_xddot_p << std::endl;
+  wbidbg << "u_xddot_p = " << u_omegadot_p << std::endl;
+
+  // Compute Memory part of Radiation Force based on accelerations in the body
+  // frame, result is in body frame
+  Eigen::VectorXd xddot3(6);
+  xddot3 << u_xddot_p.X(), u_xddot_p.Y(), u_xddot_p.Z(), u_omegadot_p.X(),
+    u_omegadot_p.Y(), u_omegadot_p.Z();
+
+  wbidbg << "xddot3 = " << xddot3.transpose() << std::endl;
+  Eigen::VectorXd MemForce3(6);
+  // Note negative sign, FS_Hydrodynamics returns force required to move body in
+  // prescribed way,
+  //  force of water on body is opposite.
+  MemForce3 = -this->dataPtr->FloatingBody.RadiationForce(xddot3);
+  wbidbg << " MemForce at Waterplane 3 = " << MemForce3.transpose() << std::endl;
+  gz::math::Vector3d u_FRp3(MemForce3(0), MemForce3(1), MemForce3(2));
+  gz::math::Vector3d u_MRp3(MemForce3(3), MemForce3(4), MemForce3(5));
+
+
+  auto w_FRp3 = w_Pose_u.Rot().RotateVector(u_FRp3); 
+  auto w_MRp3 = w_Pose_u.Rot().RotateVector(u_MRp3); 
+   wbidbg << "w_FRp3 = " << w_FRp3 << std::endl;
+   wbidbg << "w_MRp3 = " << w_MRp3 << std::endl;
+  // Move force and moment to origin of floating body.
+  auto w_FRb3 = this->dataPtr->b_Pose_p.Rot().RotateVector(w_FRp3);
+  auto w_MRb3 = w_MRp3 +  (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FRp3);
+   wbidbg << "w_FRb3 = " << w_FRb3 << std::endl;
+   wbidbg << "w_MRb3 = " << w_MRb3 << std::endl;
+
+
+/*
+  gz::math::Vector3<double> b_xddot_p = w_Pose_p.Rot().Inverse() * w_xddot_p;
+  gz::math::Vector3<double> b_omegadot_p = w_Pose_b.Rot().Inverse() * w_omegadot_p;
+  // Compute Memory part of Radiation Force based on accelerations in the body
+  // frame, result is in body frame
   Eigen::VectorXd xddot(6);
-  //  xddot << p_xddotp.X(), p_xddot.Y(), p_xddot.Z(), p_omegadot.X(),
-  //  p_omegadot.Y(), p_omegadot.Z();
-  // xddot << w_xddot_p.X()+2.27*w_omegadot_p.Y(),
-  // w_xddot_p.Y()+2.27*w_omegadot_p.X(), w_xddot_p.Z(), w_omegadot_p.X(),
-  // w_omegadot_p.Y(), p_omegadot.Z();
   xddot << b_xddot_p.X(), b_xddot_p.Y(), b_xddot_p.Z(), b_omegadot_p.X(),
     b_omegadot_p.Y(), b_omegadot_p.Z();
-  // xddot << 0.0, 0.0, 0.0, b_omegadot_p.X(), b_omegadot_p.Y(),
-  // b_omegadot_p.Z();
 
-  wbidbg << "xddot = " << xddot.transpose() << std::endl;
   wbidbg << "xddot = " << xddot.transpose() << std::endl;
   Eigen::VectorXd MemForce(6);
   // Note negative sign, FS_Hydrodynamics returns force required to move body in
@@ -312,6 +427,7 @@ void WaveBodyInteractions::PreUpdate(
   MemForce = -this->dataPtr->FloatingBody.RadiationForce(xddot);
   wbidbg << " MemForce at Waterplane = " << MemForce.transpose() << std::endl;
   gz::math::Vector3d w_FRp(MemForce(0), MemForce(1), MemForce(2));
+  wbidbg << "Radiation: applied force  = " << w_FRp << std::endl;
   // Needs to be adjusted for yaw only becaues of small pitch/roll assumption
   gz::math::Vector3d w_MRp(
     1 * (cos(x(5)) * MemForce(3) - sin(x(5)) * MemForce(4)),
@@ -321,12 +437,36 @@ void WaveBodyInteractions::PreUpdate(
   // Add contribution due to force offset from origin
   w_MRp +=
     (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FRp);
-  wbidbg << "Radiation: applied moment = " << w_MRp << std::endl;
+  wbidbg << "Radiation: applied moment  = " << w_MRp << std::endl;
+*/
+
+
+  wbidbg << std::endl;
+  wbidbg << std::endl;
+  wbidbg << "Exciting Forces" << std::endl;
+  // Compute Wave Exciting Force
+  Eigen::VectorXd ExtForce2(6);
+  ExtForce2 = this->dataPtr->FloatingBody.ExcitingForce();
+  wbidbg << "Exciting Force 2= " << ExtForce2.transpose() << std::endl;
+  gz::math::Vector3d w_FEp2(ExtForce2(0), ExtForce2(1), ExtForce2(2));
+  // Needs to be adjusted for yaw only
+  gz::math::Vector3d w_MEp2(
+    1 * (cos(x(5)) * ExtForce2(3) - sin(x(5)) * ExtForce2(4)),
+    1 * (sin(x(5)) * ExtForce2(3) + cos(x(5)) * ExtForce2(4)),
+    ExtForce2(5));    // Needs to be adjusted for yaw only
+
+  wbidbg << "Exciting: applied force 2 = " << w_FEp2 << std::endl;
+  wbidbg << "Exciting: applied moment 2 = " << w_MEp2 << std::endl;
+
+  // Add contribution due to force offset from origin
+  w_MEp2 +=
+    (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FEp2);
+
 
   wbidbg << std::endl;
   // Compute Wave Exciting Force
   Eigen::VectorXd ExtForce(6);
-  ExtForce = this->dataPtr->FloatingBody.ExcitingForce();
+  ExtForce = ExtForce2; //this->dataPtr->FloatingBody.ExcitingForce();
   wbidbg << "Exciting Force = " << ExtForce.transpose() << std::endl;
   gz::math::Vector3d w_FEp(ExtForce(0), ExtForce(1), ExtForce(2));
   // Needs to be adjusted for yaw only
@@ -342,9 +482,13 @@ void WaveBodyInteractions::PreUpdate(
   w_MEp +=
     (w_Pose_b.Rot().RotateVector(this->dataPtr->b_Pose_p.Pos())).Cross(w_FEp);
 
-  baseLink.AddWorldWrench(_ecm, w_FBp + w_FRp + w_FEp, w_MBp + w_MRp + w_MEp);
-  // baseLink.AddWorldWrench(_ecm, w_FBp + w_FRp, w_MBp + w_MRp);
-  // baseLink.AddWorldWrench(_ecm, w_FBp, w_MBp);
+
+
+
+
+//  baseLink.AddWorldWrench(_ecm, w_FBp + w_FRp + w_FEp, w_MBp + w_MRp + w_MEp);
+//  baseLink.AddWorldWrench(_ecm, w_FBb2 + w_FRp + w_FEp, w_MBb2 + w_MRp + w_MEp);
+  baseLink.AddWorldWrench(_ecm, w_FBp2 + w_FRp3 + w_FEp, w_MBp2 + w_MRp3 + w_MEp,this->dataPtr->b_Pose_p.Pos());
 
   // push buoy x-y location back to incident wave plugin, temporary.
   if (this->dataPtr->IncWaveEntity != gz::sim::kNullEntity) {
@@ -369,12 +513,12 @@ void WaveBodyInteractions::PreUpdate(
     gz::math::Pose3<double>(
     w_xdot_p.X(), w_xdot_p.Y(), w_xdot_p.Z(),
     w_omega_p.X(), w_omega_p.Y(), w_omega_p.Z());
-  latent_data.wave_body.buoyant_force = w_FBp;
-  latent_data.wave_body.buoyant_moment = w_MBp;
-  latent_data.wave_body.buoyancy_total_power = w_FBp.Dot(w_xdot_p) + w_MBp.Dot(w_omega_p);
-  latent_data.wave_body.radiation_force = w_FRp;
-  latent_data.wave_body.radiation_moment = w_MRp;
-  latent_data.wave_body.radiation_total_power = w_FRp.Dot(w_xdot_p) + w_MRp.Dot(w_omega_p);
+  latent_data.wave_body.buoyant_force = w_FBp2;
+  latent_data.wave_body.buoyant_moment = w_MBp2;
+  latent_data.wave_body.buoyancy_total_power = w_FBp2.Dot(w_xdot_p) + w_MBp2.Dot(w_omega_p);
+  latent_data.wave_body.radiation_force = w_FRp3;
+  latent_data.wave_body.radiation_moment = w_MRp3;
+  latent_data.wave_body.radiation_total_power = w_FRp3.Dot(w_xdot_p) + w_MRp3.Dot(w_omega_p);
   latent_data.wave_body.exciting_force = w_FEp;
   latent_data.wave_body.exciting_moment = w_MEp;
   latent_data.wave_body.excitation_total_power = w_FEp.Dot(w_xdot_p) + w_MEp.Dot(w_omega_p);

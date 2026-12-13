@@ -146,8 +146,10 @@ void IncidentWaves::Configure(
       nPhases = 500;
     }
 
-    constexpr int kDefaultNSectors = 20;
-    const bool hasSpreadingFactor = _sdf->HasElement("SpreadingFactor");
+    //constexpr int kDefaultNSectors = 20;
+    constexpr int kDefaultNSectors = 4;
+    //const bool hasSpreadingFactor = _sdf->HasElement("SpreadingFactor");
+    const bool hasSpreadingFactor = false;
     if (hasSpreadingFactor) {
       double spreadingFactor = SdfParamDouble(_sdf, "SpreadingFactor", 10.0);
       if (spreadingFactor < 0.0) {
@@ -160,7 +162,7 @@ void IncidentWaves::Configure(
             << "  SpreadingFactor = " << spreadingFactor << std::endl;
       this->dataPtr->Inc.SetToBretschneiderSpectrumWithCos2Spreading(
         Hs, Tp, beta, nPhases, static_cast<int>(std::lround(spreadingFactor)),
-        kDefaultNSectors);
+       kDefaultNSectors);
     } else {
       // No SpreadingFactor element: use 1D (non-directional) Bretschneider spectrum.
       gzdbg << "Hs = " << Hs << "  Tp = " << Tp
